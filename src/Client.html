@@ -1,0 +1,484 @@
+<script>
+(() => {
+  'use strict';
+  const byId = (id) => document.getElementById(id);
+  const dialog = byId('dialog');
+  const body = byId('dialog-body');
+  const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+  const state = { dashboard: null, target: '', slot: 'evening', week: 'current', busy: false, retry: null };
+  const closed = (status) => status !== 'active' && status !== 'paused';
+  const integer = new Intl.NumberFormat('ru');
+  const shortDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const dateText = (date) => shortDate.format(new Date(date + 'T00:00:00Z'));
+  const periodText = (start, end) => start === end ? dateText(start) : dateText(start) + ' – ' + dateText(end);
+  const newId = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + '_' + Math.random().toString(36).slice(2);
+  const button = (label, command, value = '', classes = 'button', other = '') =>
+    '<button type="button" class="' + classes + '" data-command="' + command + '" data-value="' + escape(value) + '" ' + other + '>' + escape(label) + '</button>';
+  let timer;
+  let returnFocus;
+  let reportSequence = 0;
+
+  function call(method, ...args) {
+    if (window.ladderPreview) return window.ladderPreview(method, args);
+    return new Promise((resolve, reject) => {
+      google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[method](...args);
+    });
+  }
+
+  function notify(message, error = false, link = null) {
+    const toast = byId('toast');
+    clearTimeout(timer);
+    toast.hidden = true;
+    toast.classList.toggle('error', error);
+    toast.innerHTML = '<span>' + escape(message) + '</span>' + (link ? button(link.label, link.command, link.value, 'link') : '')
+      + button('×', 'clear-toast', '', 'link', 'aria-label="Закрыть сообщение"');
+    requestAnimationFrame(() => { toast.hidden = false; });
+    timer = setTimeout(() => { toast.hidden = true; }, link || error ? 9500 : 4500);
+  }
+
+  function message(error) {
+    return error?.message?.replace(/^(?:Exception|Error):\s*/i, '') || 'Не удалось сохранить. Попробуй ещё раз.';
+  }
+
+  function formIssue(text = '') {
+    const notice = byId('dialog-error');
+    notice.textContent = text;
+    notice.hidden = !text;
+  }
+
+  function openModal(title, html) {
+    if (!dialog.open) returnFocus = document.activeElement;
+    else reportSequence++;
+    byId('dialog-title').textContent = title;
+    body.innerHTML = html;
+    formIssue();
+    if (!dialog.open) dialog.showModal();
+    (body.querySelector('[autofocus]') || body.querySelector('input, select, textarea, button') || dialog.querySelector('button')).focus();
+  }
+
+  dialog.addEventListener('close', () => {
+    reportSequence++;
+    if (returnFocus?.isConnected) returnFocus.focus();
+  });
+  dialog.addEventListener('cancel', (event) => { if (state.busy) event.preventDefault(); });
+
+  function selectedVacancy() {
+    const records = state.dashboard.vacancies;
+    return records.find((item) => item.id === state.target)
+      || records.find((item) => !closed(item.status)) || records[0];
+  }
+
+  function render(focus = null) {
+    const data = state.dashboard;
+    const selected = selectedVacancy();
+    byId('loading').hidden = true;
+    byId('overview-content').hidden = false;
+    byId('content').hidden = false;
+    byId('week-date').textContent = 'Эта неделя · ' + periodText(data.week.current.start, data.week.current.end);
+    const metrics = [['applications', 'Отклики'], ['interviews', 'Интервью'], ['activities', 'Другие действия'], ['points', 'Баллы активности']];
+    byId('metrics').innerHTML = metrics.map(([key, label]) => {
+      const current = data.week.current[key];
+      const past = data.week.prior[key];
+      const partial = key === 'points' && data.career === 'error';
+      const disconnected = key === 'applications' && data.career === 'off';
+      return '<div class="metric metric--' + key + '"><span class="metric-label">' + label + '</span><strong>'
+        + (current === null || disconnected ? '—' : integer.format(current)) + '</strong><span class="metric-prior">'
+        + (disconnected ? 'Таблица не подключена' : 'Прошлая неделя · ' + (past === null ? '—' : integer.format(past)) + (partial ? ' · вручную' : '')) + '</span></div>';
+    }).join('');
+    drawScene(byId('scene'), selected?.steps || []);
+    const confirmed = selected?.steps.filter((step) => step !== '5') || [];
+    const milestone = data.catalog.find((item) => item.id === confirmed.at(-1));
+    byId('scene-caption').textContent = selected
+      ? selected.company + ' · ' + (milestone ? milestone.label : selected.steps.includes('5') ? 'Есть интерес' : 'Карточка добавлена')
+      : 'Лестница вакансии';
+    const status = byId('source-status');
+    status.hidden = data.career !== 'error';
+    status.textContent = data.career === 'error' ? 'Счётчик откликов временно недоступен. В баллах видны записанные вручную действия.' : '';
+    renderJournal();
+    renderVacancies(selected);
+    renderEnergy();
+    renderRewards();
+    document.querySelectorAll('[data-ready]').forEach((el) => { el.disabled = false; });
+    if (focus) document.querySelector(focus)?.focus({ preventScroll: true });
+  }
+
+  function renderJournal() {
+    const data = state.dashboard;
+    const range = data.week[state.week];
+    const records = data.events.filter((event) => event.date >= range.start && event.date <= range.end);
+    const events = records.map((event) => '<li><time datetime="' + event.date + '">' + escape(dateText(event.date))
+      + '</time><div><strong>' + escape(event.label) + '</strong>'
+      + ((event.company || event.note) ? '<small>' + escape([event.company, event.note].filter(Boolean).join(' · ')) + '</small>' : '')
+      + '</div><div>' + (event.points ? '<div class="event-points">+' + event.points + '</div>' : '')
+      + button('Править', 'edit-event', event.id, 'link', 'aria-label="Изменить запись: ' + escape(event.label) + '"') + '</div></li>').join('');
+    byId('journal-body').innerHTML = '<div class="tabs" aria-label="Период истории">'
+      + button('Эта неделя', 'journal-week', 'current', 'button', 'aria-pressed="' + (state.week === 'current') + '"')
+      + button('Прошлая неделя', 'journal-week', 'prior', 'button', 'aria-pressed="' + (state.week === 'prior') + '"') + '</div>'
+      + (events ? '<ul class="events">' + events + '</ul>' : '<p class="empty">Здесь появятся записанные шаги за неделю.</p>');
+  }
+
+  function renderVacancies(selected) {
+    const data = state.dashboard;
+    const isOpen = byId('vacancy-list').querySelector('details')?.open;
+    const renderCard = (item) => {
+      const bands = data.catalog.map((step) => {
+        const done = item.steps.includes(step.id);
+        return '<span class="' + (done ? 'done ' : '') + (step.id === '5' ? 'personal' : '') + '" title="'
+          + escape(step.label + (done ? ' · отмечено' : '')) + '">'
+          + (done ? '<span class="visually-hidden">Отмечено </span>' : '') + escape(step.id.replace('.', ',')) + '</span>';
+      }).join('');
+      return '<article class="vacancy ' + (item.id === selected?.id ? 'active-card' : '') + '" data-card="' + escape(item.id) + '">'
+        + '<div class="row-between"><h3>' + escape(item.company) + '</h3><span class="pill">' + escape(data.statuses[item.status]) + '</span></div>'
+        + '<p class="subtle">' + escape(item.position) + '</p>'
+        + '<div class="stairs-mini" aria-label="Ступени вакансии">' + bands + '</div>'
+        + '<div class="card-actions">'
+        + (!closed(item.status) ? button('Интервью состоялось', 'interview', item.id, 'button primary') : '')
+        + button('Ступени', 'milestones', item.id) + button('Статус', 'status', item.id) + '</div></article>';
+    };
+    const active = data.vacancies.filter((item) => !closed(item.status));
+    const archived = data.vacancies.filter((item) => closed(item.status));
+    byId('vacancy-list').innerHTML = active.map(renderCard).join('')
+      + (!active.length ? '<div class="panel"><p class="empty">Добавь вакансию, чтобы отмечать её ступени.</p></div>' : '')
+      + (archived.length ? '<details class="archive"' + (isOpen ? ' open' : '') + '><summary>Закрытые · '
+          + archived.length + '</summary>' + archived.map(renderCard).join('') + '</details>' : '');
+  }
+
+  function renderEnergy() {
+    const data = state.dashboard;
+    const persisted = data.energy.find((item) => item.date === data.today && item.slot === state.slot);
+    const chips = Array.from({ length: 10 }, (_, index) =>
+      button(String(index + 1), 'score', index + 1, 'button',
+        'aria-label="Энергия ' + (index + 1) + ' из 10" aria-pressed="' + (persisted?.score === index + 1) + '"')).join('');
+    const slotButtons = Object.entries(data.slots).map(([slot, label]) =>
+      button(label, 'slot', slot, 'button', 'aria-pressed="' + (slot === state.slot) + '"')).join('');
+    byId('energy-body').innerHTML = '<div class="tabs" aria-label="Время оценки">' + slotButtons + '</div>'
+      + '<div class="energy-numbers" aria-label="Оценка энергии">' + chips + '</div>'
+      + '<div class="energy-status">' + (persisted ? '<span>Сохранено · ' + persisted.score + '/10</span>'
+        + button('Комментарий или правка', 'edit-energy', persisted.id, 'link') : '<span>Выбери число от 1 до 10.</span>') + '</div>';
+  }
+
+  function renderRewards() {
+    const data = state.dashboard;
+    const active = data.rewards.filter((item) => item.status === 'pending');
+    const saved = data.rewards.filter((item) => item.status !== 'pending');
+    function itemHtml(item) {
+      const actions = item.status === 'received'
+        ? '<small>Получена</small>'
+        : '<div class="reward-actions">'
+          + button('Получил', 'received', item.id, 'button')
+          + (item.status === 'pending' ? button('На потом', 'later', item.id, 'link') : '<small>На потом</small>') + '</div>';
+      return '<li><small>' + escape(item.title) + '</small><strong>' + escape(item.suggestion) + '</strong>' + actions + '</li>';
+    }
+    const rewardBody = byId('reward-body');
+    const historyOpen = rewardBody.querySelector('details')?.open;
+    rewardBody.innerHTML = (active.length ? '<ul class="reward-list">' + active.slice(0, state.showRewards ? active.length : 3).map(itemHtml).join('') + '</ul>'
+      : '<p class="empty">Награды появятся за отмеченные шаги и отклики.</p>')
+      + (active.length > 3 && !state.showRewards ? button('Все доступные · ' + active.length, 'all-rewards', '', 'link') : '')
+      + (saved.length ? '<details class="archive"' + (historyOpen ? ' open' : '') + '><summary>Полученные и отложенные · '
+          + saved.length + '</summary><ul class="reward-list">' + saved.map(itemHtml).join('') + '</ul></details>' : '');
+  }
+
+  async function mutate(data, success, options = {}) {
+    if (state.busy) return;
+    state.busy = true;
+    formIssue();
+    const key = JSON.stringify(data);
+    const op = state.retry?.key === key ? state.retry.op : newId();
+    const active = document.activeElement;
+    if (active instanceof HTMLButtonElement) active.disabled = true;
+    document.body.setAttribute('aria-busy', 'true');
+    try {
+      const response = await call(options.method || 'applyChange', options.method ? data : { ...data, op });
+      state.retry = null;
+      state.dashboard = response.dashboard || response;
+      const id = response.result?.id;
+      if (options.vacancy) state.target = options.vacancy === true ? id : options.vacancy;
+      const modOpen = dialog.open;
+      if (modOpen && !options.keepOpen) dialog.close();
+      render(options.focus || (options.vacancy && data.action !== 'status'
+        ? '[data-card="' + CSS.escape(state.target) + '"] [data-command="interview"]' : null));
+      if (modOpen && options.keepOpen && options.after) options.after(id);
+      const link = options.link && id ? { command: options.link, value: id, label: 'Открыть запись' } : null;
+      notify(success, false, link);
+    } catch (error) {
+      state.retry = { key, op };
+      if (dialog.open) formIssue(message(error)); else notify(message(error), true);
+    } finally {
+      state.busy = false;
+      document.body.removeAttribute('aria-busy');
+      if (active instanceof HTMLButtonElement && active.isConnected) active.disabled = false;
+    }
+  }
+
+  const field = (label, html) => '<label class="field">' + label + html + '</label>';
+  const textInput = (name, value = '', order = '') => '<input name="' + name + '" value="' + escape(value) + '" ' + order + '>';
+  const noteField = (value = '') => field('Комментарий', '<textarea name="note" maxlength="700" placeholder="По желанию">' + escape(value) + '</textarea>');
+  const dateField = (value) => field('Дата', '<input name="date" type="date" value="' + value + '" max="' + state.dashboard.today + '" required>');
+  const select = (name, options, value = '', optionsText = '') => '<select name="' + name + '" ' + optionsText + '>'
+    + options.map(([id, label]) => '<option value="' + escape(id) + '"' + (id === value ? ' selected' : '') + '>' + escape(label) + '</option>').join('') + '</select>';
+  const formButtons = (remove = '', id = '') => '<div class="form-actions"><button class="button primary" type="submit">Сохранить</button>'
+    + (remove ? button('Удалить запись', remove, id, 'button danger') : '') + '</div>';
+
+  function showVacancy() {
+    const candidates = state.dashboard.candidates;
+    openModal('Добавить вакансию', '<form data-form="vacancy">'
+      + (candidates.length ? field('Найти в карьерной таблице', '<input id="candidate-search" type="search" autocomplete="off" placeholder="Компания или должность" autofocus>')
+          + '<div id="candidate-list" class="candidate-list"></div>' : '')
+      + field('Компания', textInput('company', '', 'maxlength="120" required'))
+      + field('Должность', textInput('position', '', 'maxlength="140" required'))
+      + formButtons() + '</form>');
+  }
+
+  function searchCandidates(query) {
+    const results = query.length < 2 ? [] : state.dashboard.candidates
+      .filter((item) => (item.company + ' ' + item.position).toLowerCase().includes(query.toLowerCase())).slice(0, 6);
+    byId('candidate-list').innerHTML = results.map((item) =>
+      button(item.company + ' · ' + item.position, 'pick-candidate', state.dashboard.candidates.indexOf(item))).join('')
+      || (query.length >= 2 ? '<p class="subtle">Совпадений нет. Можно заполнить поля ниже.</p>' : '');
+  }
+
+  function showAction() {
+    const data = state.dashboard;
+    const vacancies = [['', 'Без вакансии'], ...data.vacancies.filter((item) => !closed(item.status))
+      .map((item) => [item.id, item.company + ' · ' + item.position])];
+    const actions = Object.entries(data.activities).map(([type, entry]) => [type, entry.label + ' · ' + entry.points + ' б.']);
+    openModal('Отметить действие', '<form data-form="event">'
+      + field('Действие', select('type', actions, 'preparation'))
+      + field('Вакансия', select('vacancyId', vacancies))
+      + dateField(data.today) + noteField() + formButtons() + '</form>');
+  }
+
+  function showSteps(id) {
+    const data = state.dashboard;
+    const vacancy = data.vacancies.find((item) => item.id === id);
+    if (!vacancy) return;
+    state.target = id;
+    const choices = data.catalog.map((step) => {
+      const done = vacancy.steps.includes(step.id);
+      return '<button type="button" class="button" data-command="mark-step" data-value="' + escape(id)
+        + '" data-step="' + escape(step.id) + '" aria-pressed="' + done + '"' + (done ? ' disabled' : '')
+        + '><b>' + escape(step.id.replace('.', ',')) + (done ? ' ✓' : '') + '</b>' + escape(step.label) + '</button>';
+    }).join('');
+    openModal('Ступени · ' + vacancy.company, '<div class="steps-list">' + choices + '</div>');
+  }
+
+  function showStatus(id) {
+    const data = state.dashboard;
+    const vacancy = data.vacancies.find((item) => item.id === id);
+    if (!vacancy) return;
+    openModal('Статус · ' + vacancy.company, '<form data-form="status" data-id="' + escape(id) + '">'
+      + field('Статус вакансии', select('status', Object.entries(data.statuses), vacancy.status)) + formButtons() + '</form>');
+  }
+
+  function showEvent(id) {
+    const data = state.dashboard;
+    const item = data.events.find((event) => event.id === id);
+    if (!item) return;
+    openModal(item.label, '<form data-form="edit-event" data-id="' + escape(id) + '">'
+      + dateField(item.date) + noteField(item.note) + formButtons('remove-event', id) + '</form>');
+  }
+
+  function showEnergy(id) {
+    const data = state.dashboard;
+    const item = data.energy.find((entry) => entry.id === id);
+    if (!item) return;
+    openModal('Запись об энергии', '<form data-form="energy" data-id="' + escape(id) + '">'
+      + dateField(item.date) + field('Время', select('slot', Object.entries(data.slots), item.slot))
+      + field('Оценка', select('score', Array.from({ length: 10 }, (_, i) => [String(i + 1), String(i + 1)]), String(item.score)))
+      + noteField(item.note) + formButtons('remove-energy', id) + '</form>');
+  }
+
+  function weekOf(day) {
+    const date = new Date(day + 'T00:00:00Z');
+    date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function showEnergyHistory() {
+    const data = state.dashboard;
+    const weekdays = [...new Set([data.week.current.start, data.week.prior.start, ...data.energy.map((item) => weekOf(item.date))])].sort().reverse();
+    const options = weekdays.map((start) => {
+      const end = new Date(start + 'T00:00:00Z');
+      end.setUTCDate(end.getUTCDate() + 6);
+      return [start, periodText(start, end.toISOString().slice(0, 10))];
+    });
+    const entries = data.energy.map((entry) => '<li><time datetime="' + entry.date + '">' + escape(dateText(entry.date))
+      + '</time><div><strong>' + escape(data.slots[entry.slot]) + ' · ' + entry.score + '/10</strong>'
+      + (entry.note ? '<small>' + escape(entry.note) + '</small>' : '') + '</div>'
+      + button('Править', 'edit-energy', entry.id, 'link') + '</li>').join('');
+    openModal('История энергии', (entries ? '<ul class="events energy-log">' + entries + '</ul>'
+      : '<p class="empty">Пока нет оценок.</p>')
+      + field('Неделя для копирования', select('export-week', options, data.week.current.start))
+      + '<label class="checkbox"><input type="checkbox" id="include-notes">Добавить комментарии</label>'
+      + field('Предпросмотр', '<textarea id="energy-export" readonly rows="5" spellcheck="false"></textarea>')
+      + button('Скопировать', 'copy-energy', '', 'button primary'));
+    updateReport();
+  }
+
+  async function updateReport() {
+    const sequence = ++reportSequence;
+    const target = byId('energy-export');
+    if (!target) return;
+    const copy = body.querySelector('[data-command="copy-energy"]');
+    const week = body.querySelector('[name="export-week"]').value;
+    target.value = '';
+    target.placeholder = 'Загружаю записи…';
+    copy.disabled = true;
+    formIssue();
+    try {
+      const report = await call('getEnergyReport', week, byId('include-notes').checked);
+      if (sequence !== reportSequence || !target.isConnected) return;
+      target.value = report;
+      copy.disabled = !report.includes('\n');
+    } catch (error) {
+      if (sequence === reportSequence) formIssue(message(error));
+    } finally {
+      if (sequence === reportSequence) target.placeholder = '';
+    }
+  }
+
+  async function copyEnergy() {
+    const field = byId('energy-export');
+    const text = field.value;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('Неделя скопирована');
+    } catch (_) {
+      field.focus();
+      field.select();
+      if (document.execCommand('copy')) notify('Неделя скопирована');
+      else formIssue('Текст выделен. Нажми ⌘C, чтобы скопировать.');
+    }
+  }
+
+  function showSettings() {
+    const settings = state.dashboard.settings;
+    const extra = settings.extras.map((step) => step.id.replace('.', ',') + ' ' + step.label).join('\n');
+    const fields = [['small', 'Малые'], ['medium', 'Средние'], ['large', 'Крупные']]
+      .map(([key, label]) => field(label, '<textarea name="' + key + '" rows="2">' + escape(settings.rewards[key].join('\n')) + '</textarea>')).join('');
+    openModal('Настройки', '<form data-form="settings"><details open><summary>Карьерная таблица</summary>'
+      + field('Ссылка', textInput('source', settings.source, 'placeholder="https://docs.google.com/spreadsheets/…"'))
+      + field('Название вкладки', textInput('tab', settings.tab || 'Лист1', 'maxlength="100"')) + '</details>'
+      + '<details><summary>Полутона</summary>' + field('Номер и название на каждой строке',
+        '<textarea name="extras" placeholder="3,5 Обсудил тестовое">' + escape(extra) + '</textarea>') + '</details>'
+      + '<details><summary>Варианты наград</summary><p class="subtle">По одному варианту на строку.</p>' + fields + '</details>'
+      + formButtons() + '</form>');
+  }
+
+  function handleClick(event) {
+    const trigger = event.target.closest('[data-command]');
+    if (!trigger) return;
+    const { command, value } = trigger.dataset;
+    if (command === 'clear-toast') { byId('toast').hidden = true; return; }
+    if (!state.dashboard || state.busy) return;
+    switch (command) {
+      case 'dismiss': dialog.close(); break;
+      case 'settings': showSettings(); break;
+      case 'new-action': showAction(); break;
+      case 'new-vacancy': showVacancy(); break;
+      case 'pick-candidate': {
+        const item = state.dashboard.candidates[Number(value)];
+        const form = body.querySelector('form');
+        if (!item || !form) break;
+        form.elements.company.value = item.company;
+        form.elements.position.value = item.position;
+        form.dataset.source = item.key;
+        byId('candidate-list').replaceChildren();
+        form.elements.company.focus();
+        break;
+      }
+      case 'journal-week':
+        state.week = value;
+        renderJournal();
+        byId('journal-body').querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+        break;
+      case 'interview':
+        state.week = 'current';
+        mutate({ action: 'addEvent', type: 'interview', vacancyId: value }, 'Интервью записано · +3 балла', { vacancy: value, link: 'edit-event' });
+        break;
+      case 'milestones': showSteps(value); break;
+      case 'mark-step': {
+        const step = trigger.dataset.step;
+        const type = step === '1' ? 'interview' : 'step';
+        state.week = 'current';
+        mutate({ action: 'addEvent', type, vacancyId: value, step }, 'Ступень отмечена', { vacancy: value, link: 'edit-event' });
+        break;
+      }
+      case 'status': showStatus(value); break;
+      case 'edit-event': showEvent(value); break;
+      case 'remove-event': mutate({ action: 'removeEvent', id: value }, 'Запись удалена'); break;
+      case 'edit-energy': showEnergy(value); break;
+      case 'remove-energy': mutate({ action: 'removeEnergy', id: value }, 'Оценка удалена'); break;
+      case 'slot':
+        state.slot = value;
+        renderEnergy();
+        byId('energy-body').querySelector('.tabs [aria-pressed="true"]').focus({ preventScroll: true });
+        break;
+      case 'score':
+        mutate({ action: 'saveEnergy', score: Number(value), slot: state.slot }, 'Энергия сохранена', {
+          focus: '#energy-body .energy-numbers [aria-pressed="true"]', link: 'edit-energy',
+        });
+        break;
+      case 'energy-history': showEnergyHistory(); break;
+      case 'copy-energy': copyEnergy(); break;
+      case 'received': mutate({ action: 'reward', status: 'received', id: value }, 'Награда отмечена'); break;
+      case 'later': mutate({ action: 'reward', status: 'later', id: value }, 'Награда отложена'); break;
+      case 'all-rewards': state.showRewards = true; renderRewards(); break;
+    }
+  }
+
+  function handleSubmit(event) {
+    const form = event.target;
+    if (!form.dataset.form) return;
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    const id = form.dataset.id;
+    switch (form.dataset.form) {
+      case 'vacancy':
+        mutate({ action: 'addVacancy', ...values, source: form.dataset.source || '' }, 'Вакансия добавлена', { vacancy: true });
+        break;
+      case 'event':
+        if (values.type === 'interview' && !values.vacancyId) { formIssue('Выбери вакансию для интервью.'); return; }
+        state.week = values.date < state.dashboard.week.current.start ? 'prior' : 'current';
+        mutate({ action: 'addEvent', ...values }, 'Действие записано', { link: 'edit-event' });
+        break;
+      case 'status': mutate({ action: 'status', id, status: values.status }, 'Статус сохранён'); break;
+      case 'edit-event': mutate({ action: 'editEvent', id, ...values }, 'Запись обновлена'); break;
+      case 'energy': mutate({ action: 'saveEnergy', id, ...values }, 'Энергия сохранена'); break;
+      case 'settings': {
+        const lines = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        const extras = lines(values.extras).map((line) => {
+          const match = /^(\S+)\s+(.+)$/.exec(line);
+          return { id: match?.[1] || line, label: match?.[2] || '' };
+        });
+        const rewards = { small: lines(values.small), medium: lines(values.medium), large: lines(values.large) };
+        mutate({ source: values.source, tab: values.tab, extras, rewards }, 'Настройки сохранены', { method: 'saveSettings' });
+        break;
+      }
+    }
+  }
+
+  document.addEventListener('click', handleClick);
+  document.addEventListener('submit', handleSubmit);
+  dialog.addEventListener('input', (event) => {
+    if (event.target.id === 'candidate-search') searchCandidates(event.target.value.trim());
+    if (['company', 'position'].includes(event.target.name)) delete event.target.form.dataset.source;
+  });
+  dialog.addEventListener('change', (event) => {
+    if (event.target.id === 'include-notes' || event.target.name === 'export-week') updateReport();
+  });
+  document.querySelectorAll('[data-ready]').forEach((el) => { el.disabled = true; });
+  async function load() {
+    try {
+      state.dashboard = await call('getDashboard');
+      render();
+    } catch (error) {
+      byId('loading').textContent = 'Не удалось загрузить данные. ' + message(error) + ' Обнови страницу, чтобы попробовать ещё раз.';
+    }
+  }
+  load();
+})();
+</script>

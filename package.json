@@ -1,0 +1,9 @@
+{
+  "name": "lestnitsa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "dev": "node tools/preview.mjs"
+  }
+}

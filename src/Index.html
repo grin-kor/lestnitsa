@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Лестница</title>
+  <?!= include_('Theme') ?>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-layout">
+      <a class="brand" href="#week"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>Лестница</a>
+      <nav aria-label="Разделы">
+        <a href="#week">Неделя</a>
+        <a href="#vacancies">Вакансии</a>
+        <a href="#energy">Энергия</a>
+        <a href="#rewards">Награды</a>
+      </nav>
+      <button type="button" class="button header-button" data-command="settings" data-ready>Настройки</button>
+    </div>
+  </header>
+
+  <main class="wrap main">
+    <section id="week" class="overview" aria-labelledby="week-title">
+      <div class="overview-header">
+        <p id="week-date" class="eyebrow">Эта неделя</p>
+        <div id="week-title"><h1>Что я уже сделал</h1></div>
+        <p id="loading" role="status">Загружаю итоги…</p>
+      </div>
+      <div id="overview-content" class="overview-content" hidden>
+        <div id="metrics" class="metrics"></div>
+        <div class="scene">
+          <canvas id="scene" width="248" height="91" aria-hidden="true"></canvas>
+          <div id="scene-caption" class="scene-caption"></div>
+        </div>
+      </div>
+      <p id="source-status" class="source-status" hidden></p>
+    </section>
+
+    <div id="content" class="layout" hidden>
+      <div class="left">
+        <section id="journal" class="panel journal" aria-labelledby="journal-title">
+          <div class="section-head">
+            <h2 id="journal-title">Из сделанного</h2>
+            <button type="button" class="button primary" data-command="new-action">+ Действие</button>
+          </div>
+          <div id="journal-body"></div>
+        </section>
+
+        <section id="vacancies" aria-labelledby="vacancy-title">
+          <div class="section-head vacancy-head">
+            <h2 id="vacancy-title">Твои вакансии</h2>
+            <button type="button" class="button primary" data-command="new-vacancy">+ Вакансия</button>
+          </div>
+          <div id="vacancy-list" class="vacancy-list"></div>
+        </section>
+      </div>
+
+      <aside class="right">
+        <section id="energy" class="panel energy" aria-labelledby="energy-title">
+          <div class="section-head">
+            <h2 id="energy-title">Энергия сегодня</h2>
+            <span aria-hidden="true" class="pixel-energy"></span>
+          </div>
+          <div id="energy-body"></div>
+          <button type="button" class="link" data-command="energy-history">История энергии <span aria-hidden="true">→</span></button>
+        </section>
+        <section id="rewards" class="panel rewards" aria-labelledby="reward-title">
+          <div class="section-head">
+            <h2 id="reward-title">Награды</h2>
+            <span aria-hidden="true" class="pixel-star">✦</span>
+          </div>
+          <div id="reward-body"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head">
+      <h2 id="dialog-title"></h2>
+      <button type="button" class="button close" data-command="dismiss" aria-label="Закрыть">×</button>
+    </div>
+    <div id="dialog-body"></div>
+    <p id="dialog-error" class="error" role="alert" hidden></p>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <?!= include_('Art') ?>
+  <?!= include_('Client') ?>
+</body>
+</html>
