@@ -99,6 +99,10 @@
     const status = byId('source-status');
     status.hidden = data.career !== 'error';
     status.textContent = data.career === 'error' ? 'Отклики и входящие контакты временно недоступны. В баллах видны записанные вручную действия.' : '';
+    const link = byId('career-link');
+    link.hidden = !data.ownedCareerUrl;
+    if (data.ownedCareerUrl) link.href = data.ownedCareerUrl;
+    else link.removeAttribute('href');
     renderJournal();
     renderVacancies(selected);
     renderEnergy();
@@ -363,7 +367,8 @@
     const fields = [['small', 'Малые'], ['medium', 'Средние'], ['large', 'Крупные']]
       .map(([key, label]) => field(label, '<textarea name="' + key + '" rows="2">' + escape(settings.rewards[key].join('\n')) + '</textarea>')).join('');
     openModal('Настройки', '<form data-form="settings"><details open><summary>Карьерная таблица</summary>'
-      + field('Ссылка', textInput('source', settings.source, 'placeholder="https://docs.google.com/spreadsheets/…"'))
+      + '<p class="subtle">С пустой ссылкой используется вкладка «Отклики» в твоей таблице «Лестница · данные».</p>'
+      + field('Ссылка на свой журнал', textInput('source', settings.source, 'placeholder="https://docs.google.com/spreadsheets/…"'))
       + field('Название вкладки', textInput('tab', settings.tab || 'Лист1', 'maxlength="100"')) + '</details>'
       + '<details><summary>Полутона</summary>' + field('Номер и название на каждой строке',
         '<textarea name="extras" placeholder="3,5 Обсудил тестовое">' + escape(extra) + '</textarea>') + '</details>'

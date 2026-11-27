@@ -14,6 +14,12 @@ const core = vm.runInContext('typeof Ladder === "undefined" ? {} : Ladder', cont
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const today = '2026-11-27';
 const config = { extras: [], rewards: {} };
+const legacyHeaders = [
+  'Номер', 'Площадка', 'Иницитива', 'Способ отклика', 'CV id (version)', 'Позиция', 'Типовая позиция',
+  'Сфера компании', 'Дата отклика/первого контакта', 'Месяц', 'Год', 'Компания', 'Страна', 'Артефакт',
+  'Ссылка на вакансию', 'Исследование компании', 'Фидбек (Если дали)', 'Максимальный этап', 'Статус',
+];
+const readCareer = (rows) => core.readCareer(rows, core.careerColumns(legacyHeaders));
 const careerRow = ({ company = 'Лаборатория Лист', position = 'Маркетолог', date = '24.11.2026',
   initiative = 'Исходящий', method = 'Отправка резюме', url = '', stage = '' } = {}) => {
   const row = Array(20).fill('');
@@ -38,7 +44,7 @@ function fixture() {
 }
 
 test('counts verified outgoing rows once, reconciles URL and blank URL and keeps distinct vacancies', () => {
-  const result = core.readCareer([
+  const result = readCareer([
     careerRow({ url: 'https://example.com/jobs/8?utm_source=foo' }),
     careerRow({ url: 'https://example.com/jobs/8', date: '25.11.2026' }),
     careerRow(),
@@ -70,7 +76,7 @@ test('counts unique dated incoming contacts in their week without changing activ
     careerRow({ company: 'Помеченный дубль', initiative: 'Входящий', stage: 'Дубль' }),
     careerRow({ company: 'Прошлая неделя', initiative: 'Входящий', date: '19.11.2026' }),
   ];
-  const career = { state: 'ready', ...core.readCareer(rows) };
+  const career = { state: 'ready', ...readCareer(rows) };
   const info = core.assemble(store, config, today, career);
   assert.equal(info.week.current.incoming, 1);
   assert.equal(info.week.prior.incoming, 1);

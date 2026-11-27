@@ -25,3 +25,41 @@ test('ships the dashboard, accessible dialogs, and client without template synta
   assert.ok(client);
   assert.doesNotThrow(() => new vm.Script(client[1]));
 });
+
+test('a fresh copy reads an owned career tab and uses an external sheet only when configured', () => {
+  const header = ['Дата отклика/контакта', 'Компания', 'Должность', 'Инициатива', 'Способ отклика', 'Ссылка на вакансию', 'Максимальный этап', 'Статус'];
+  const ownUrl = 'https://docs.google.com/spreadsheets/d/demo-owned/edit';
+  const values = [header, ['2026-11-27', 'Лаборатория Лист', 'Маркетолог', 'Исходящий', 'Отправка резюме', '', '', 'Открыто']];
+  const tab = {
+    getLastColumn: () => header.length,
+    getLastRow: () => values.length,
+    getRange: (row, col, height, width) => ({
+      getDisplayValues: () => values.slice(row - 1, row - 1 + height).map((fields) => fields.slice(col - 1, col - 1 + width)),
+    }),
+    getParent: () => ({ getUrl: () => ownUrl }),
+    getSheetId: () => 14,
+  };
+  const externalReads = [];
+  let ownedReads = 0;
+  const env = vm.createContext({
+    properties: { getProperty: () => 'owned-sheet' },
+    store: { careerTab() { ownedReads++; return tab; } },
+    SpreadsheetApp: {
+      openById(id) {
+        externalReads.push(id);
+        return { getSheetByName: () => tab };
+      },
+    },
+  });
+  for (const name of ['Core.js', 'Server.js']) vm.runInContext(file(name), env);
+  const owned = vm.runInContext("readCareer_(readConfig_({ getProperty: () => null }), properties, store)", env);
+  assert.equal(owned.state, 'ready');
+  assert.equal(owned.applications[0].date, '2026-11-27');
+  assert.equal(owned.ownedUrl, ownUrl + '#gid=14');
+  assert.deepEqual(externalReads, []);
+  const external = vm.runInContext("readCareer_({ sourceId: 'another-sheet', tab: 'Отклики' }, properties, store)", env);
+  assert.equal(external.state, 'ready');
+  assert.equal(external.applications.length, 1);
+  assert.equal(ownedReads, 1);
+  assert.deepEqual(externalReads, ['another-sheet']);
+});

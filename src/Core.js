@@ -75,11 +75,25 @@ const Ladder = (() => {
     return match[2].toLowerCase().replace(/^www\./, '') + match[3].replace(/\/$/, '') + (query.length ? '?' + query.join('&') : '');
   }
 
-  function readCareer(rows) {
+  function careerColumns(header) {
+    const names = header.map(normalized);
+    const headings = {
+      company: /^компания$/, position: /^(позиция|должность|название вакансии)$/,
+      date: /^дата.*(?:отклика|контакта)/, initiative: /^иниц/, method: /^способ.*отклика/,
+      link: /^ссылка.*ваканси/, stage: /^(максимальный )?этап$/, status: /^статус(?: вакансии)?$/,
+    };
+    const columns = Object.fromEntries(Object.entries(headings)
+      .map(([field, label]) => [field, names.findIndex((name) => label.test(name))]));
+    return ['company', 'position', 'date', 'initiative', 'method'].every((field) => columns[field] >= 0)
+      ? columns : null;
+  }
+
+  function readCareer(rows, columns) {
     const records = rows.map((row) => ({
-      company: clean(row[11], 120), position: clean(row[5], 140), date: careerDate(row[8]),
-      link: careerLink(row[14]), initiative: normalized(row[2]), method: normalized(row[3]),
-      stage: normalized(row[17]), status: normalized(row[18]),
+      company: clean(row[columns.company], 120), position: clean(row[columns.position], 140),
+      date: careerDate(row[columns.date]), link: careerLink(row[columns.link]),
+      initiative: normalized(row[columns.initiative]), method: normalized(row[columns.method]),
+      stage: normalized(row[columns.stage]), status: normalized(row[columns.status]),
     })).filter((row) => row.company && row.position && row.stage !== 'дубль' && row.status !== 'дубль');
     const linksByRole = new Map();
     for (const row of records) {
@@ -368,5 +382,5 @@ const Ladder = (() => {
     return [headers.join('\t'), ...lines].join('\n');
   }
 
-  return { localDate, shiftDate, periods, readCareer, assemble, apply, getExtraSteps, getRewardOptions, energyExport };
+  return { localDate, shiftDate, periods, careerColumns, readCareer, assemble, apply, getExtraSteps, getRewardOptions, energyExport };
 })();

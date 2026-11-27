@@ -4,6 +4,11 @@ const SHEET_TABLES = {
   energy: { name: 'Энергия', columns: ['id', 'date', 'slot', 'score', 'note'] },
   rewards: { name: 'Награды', columns: ['id', 'date', 'vacancyId', 'level', 'title', 'suggestion', 'status'] },
 };
+const OWN_CAREER_TAB = 'Отклики';
+const CAREER_HEADERS = [
+  'Дата отклика/контакта', 'Компания', 'Должность', 'Инициатива',
+  'Способ отклика', 'Ссылка на вакансию', 'Максимальный этап', 'Статус',
+];
 
 function doGet() {
   const page = HtmlService.createTemplateFromFile('Index').evaluate();
@@ -25,7 +30,7 @@ function applyChange(data) {
     const config = readConfig_(properties);
     const today = Ladder.localDate();
     const store = openStore_(properties, today);
-    const career = readCareer_(config, properties);
+    const career = readCareer_(config, properties, store);
     const result = Ladder.apply(store, config, today, { ...data, career });
     SpreadsheetApp.flush();
     return { result, dashboard: makeDashboard_(store, config, career, today) };
@@ -54,9 +59,10 @@ function saveSettings(data) {
       ...config, sourceId, tab: String(data.tab || 'Лист1').trim().slice(0, 100) || 'Лист1',
       extras, rewards: Ladder.getRewardOptions(data.rewards),
     };
-    const career = readCareer_(next, properties);
+    const career = readCareer_(next, properties, store);
     if (career.state === 'error') {
-      throw new Error('Не удалось прочитать карьерную таблицу. Проверь ссылку, название вкладки и доступ этого аккаунта.');
+      throw new Error(sourceId ? 'Не удалось прочитать журнал. Проверь ссылку, название вкладки, заголовки и доступ этого аккаунта.'
+        : 'Не удалось открыть твою вкладку «Отклики». Попробуй обновить страницу.');
     }
     properties.setProperties({
       LADDER_SOURCE_ID: next.sourceId, LADDER_SOURCE_TAB: next.tab,
@@ -101,10 +107,11 @@ function makeDashboard_(store, config, career, today = Ladder.localDate()) {
   const properties = PropertiesService.getScriptProperties();
   const dataStore = store || openStore_(properties, today);
   const settings = config || readConfig_(properties);
-  const sourceData = career || readCareer_(settings, properties);
+  const sourceData = career || readCareer_(settings, properties, dataStore);
   const dashboard = Ladder.assemble(dataStore, settings, today, sourceData);
   return {
     ...dashboard,
+    ownedCareerUrl: sourceData.ownedUrl || '',
     settings: {
       ...dashboard.settings,
       source: settings.sourceId ? 'https://docs.google.com/spreadsheets/d/' + settings.sourceId + '/edit' : '',
@@ -113,25 +120,21 @@ function makeDashboard_(store, config, career, today = Ladder.localDate()) {
   };
 }
 
-function readCareer_(config, properties) {
+function readCareer_(config, properties, store) {
   const empty = { applications: [], incoming: [], candidates: [] };
-  if (!config.sourceId) return { state: 'off', ...empty };
-  if (config.sourceId === properties.getProperty('LADDER_STORE_ID')) return { state: 'error', ...empty };
+  const own = !config.sourceId;
+  if (!own && config.sourceId === properties.getProperty('LADDER_STORE_ID')) return { state: 'error', ...empty };
   try {
-    const tab = SpreadsheetApp.openById(config.sourceId).getSheetByName(config.tab);
-    if (!tab || tab.getLastColumn() < 19) return { state: 'error', ...empty };
-    const header = tab.getRange(1, 1, 1, 19).getDisplayValues()[0];
-    const expected = {
-      2: /^иниц/i, 3: /способ.*отклика/i, 5: /позиция/i,
-      8: /дата.*(?:отклика|контакта)/i, 11: /компания/i,
-      14: /ссылка.*ваканси/i, 17: /этап/i, 18: /статус/i,
-    };
-    if (!Object.keys(expected).every((index) => expected[index].test(header[index]))) {
-      return { state: 'error', ...empty };
-    }
+    const tab = own ? store.careerTab() : SpreadsheetApp.openById(config.sourceId).getSheetByName(config.tab);
+    const ownedUrl = own ? tab.getParent().getUrl() + '#gid=' + tab.getSheetId() : '';
+    const width = tab?.getLastColumn() || 0;
+    if (width < 5) return { state: 'error', ...empty, ownedUrl };
+    const columns = Ladder.careerColumns(tab.getRange(1, 1, 1, width).getDisplayValues()[0]);
+    if (!columns) return { state: 'error', ...empty, ownedUrl };
     const lastRow = tab.getLastRow();
-    const rows = lastRow > 1 ? tab.getRange(2, 1, lastRow - 1, 19).getDisplayValues() : [];
-    return { state: 'ready', ...Ladder.readCareer(rows) };
+    const dataWidth = Math.max(...Object.values(columns)) + 1;
+    const rows = lastRow > 1 ? tab.getRange(2, 1, lastRow - 1, dataWidth).getDisplayValues() : [];
+    return { state: 'ready', ...Ladder.readCareer(rows, columns), ownedUrl };
   } catch (_) {
     return { state: 'error', ...empty };
   }
@@ -171,6 +174,27 @@ function openStore_(properties, today) {
     return record.cache;
   }
   return {
+    careerTab() {
+      const tab = book.getSheetByName(OWN_CAREER_TAB) || book.insertSheet(OWN_CAREER_TAB);
+      if (tab.getLastRow() === 0) {
+        tab.setFrozenRows(1);
+        tab.getRange(1, 1, 1, CAREER_HEADERS.length).setValues([CAREER_HEADERS])
+          .setFontWeight('bold').setBackground('#edf0df');
+        tab.getRange('A2:A').setNumberFormat('yyyy-mm-dd');
+        tab.setColumnWidth(1, 145);
+        tab.setColumnWidths(2, 2, 180);
+        tab.setColumnWidths(4, 5, 155);
+        const direction = SpreadsheetApp.newDataValidation().requireValueInList(['Исходящий', 'Входящий']).setAllowInvalid(false).build();
+        const method = SpreadsheetApp.newDataValidation().requireValueInList([
+          'Отправка резюме', 'ЛС (Исх)', 'inmail (исх)', 'email (исх)', 'Рефералка',
+          'ЛС (Вхд)', 'inmail (вход)', 'email (вхд)', 'Приглашение на интервью',
+        ]).build();
+        tab.getRange('D2:D').setDataValidation(direction);
+        tab.getRange('E2:E').setDataValidation(method);
+        SpreadsheetApp.flush();
+      }
+      return tab;
+    },
     all: (table) => list(table).filter((row) => row.id),
     put(table, row) {
       const values = list(table);
