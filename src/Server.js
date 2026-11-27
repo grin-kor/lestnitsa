@@ -114,7 +114,7 @@ function makeDashboard_(store, config, career, today = Ladder.localDate()) {
 }
 
 function readCareer_(config, properties) {
-  const empty = { applications: [], candidates: [] };
+  const empty = { applications: [], incoming: [], candidates: [] };
   if (!config.sourceId) return { state: 'off', ...empty };
   if (config.sourceId === properties.getProperty('LADDER_STORE_ID')) return { state: 'error', ...empty };
   try {

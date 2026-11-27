@@ -33,7 +33,7 @@ function fixture() {
   };
   let n = 0;
   const command = (data) => core.apply(store, config, today, { op: 'request_' + ++n, ...data });
-  const snapshot = (applications = []) => core.assemble(store, config, today, { state: 'ready', applications, candidates: [] });
+  const snapshot = (applications = []) => core.assemble(store, config, today, { state: 'ready', applications, incoming: [], candidates: [] });
   return { store, command, snapshot };
 }
 
@@ -58,6 +58,28 @@ test('compares matching weekdays across a month and respects the Tbilisi date bo
     current: { start: '2026-11-30', end: '2026-12-02' },
     prior: { start: '2026-11-23', end: '2026-11-25' },
   });
+});
+
+test('counts unique dated incoming contacts in their week without changing activity points or rewards', () => {
+  const { store } = fixture();
+  const rows = [
+    careerRow({ company: 'Студия', initiative: 'Входящий', method: 'ЛС (Вхд)', url: 'https://example.com/job/1' }),
+    careerRow({ company: 'Студия', initiative: 'Входящий', method: 'Приглашение на интервью', url: 'https://example.com/job/1', date: '25.11.2026' }),
+    careerRow({ company: 'Студия', url: 'https://example.com/job/1' }),
+    careerRow({ company: 'Входящий без даты', initiative: 'Входящий', date: '' }),
+    careerRow({ company: 'Помеченный дубль', initiative: 'Входящий', stage: 'Дубль' }),
+    careerRow({ company: 'Прошлая неделя', initiative: 'Входящий', date: '19.11.2026' }),
+  ];
+  const career = { state: 'ready', ...core.readCareer(rows) };
+  const info = core.assemble(store, config, today, career);
+  assert.equal(info.week.current.incoming, 1);
+  assert.equal(info.week.prior.incoming, 1);
+  assert.equal(info.week.current.applications, 1);
+  assert.equal(info.week.current.interviews, 0);
+  assert.equal(info.week.current.points, 1);
+  assert.equal(core.assemble(store, config, today, {
+    ...career, incoming: Array.from({ length: 5 }, () => ({ date: '2026-11-25' })),
+  }).rewards.length, 0);
 });
 
 test('interview retries are idempotent, repeat interviews count and closed cards preserve history', () => {
@@ -106,8 +128,9 @@ test('two energy entries are independently editable and export omits comments by
 test('source errors preserve local points and distinguish unavailable totals from zero', () => {
   const { command, store } = fixture();
   command({ action: 'addEvent', type: 'networking' });
-  const info = core.assemble(store, config, today, { state: 'error', applications: [], candidates: [] });
+  const info = core.assemble(store, config, today, { state: 'error', applications: [], incoming: [], candidates: [] });
   assert.equal(info.week.current.applications, null);
+  assert.equal(info.week.current.incoming, null);
   assert.equal(info.week.current.points, 2);
   assert.equal(info.week.prior.applications, null);
 });
@@ -120,12 +143,13 @@ test('supports named half steps and moves a corrected event between weeks', () =
     const event = command({ action: 'addEvent', type: 'step', step: '3.5', vacancyId: id }).id;
     const interview = command({ action: 'addEvent', type: 'interview', vacancyId: id }).id;
     command({ action: 'editEvent', id: interview, date: '2026-11-20', note: 'Созвон' });
-    const snap = core.assemble(store, config, today, { state: 'off', applications: [], candidates: [] });
+    const career = { state: 'off', applications: [], incoming: [], candidates: [] };
+    const snap = core.assemble(store, config, today, career);
     assert.ok(snap.vacancies[0].steps.includes('3.5'));
     assert.equal(snap.week.current.points, 0);
     assert.equal(snap.week.prior.points, 3);
     command({ action: 'removeEvent', id: event });
-    assert.ok(!core.assemble(store, config, today, { state: 'off', applications: [], candidates: [] }).vacancies[0].steps.includes('3.5'));
+    assert.ok(!core.assemble(store, config, today, career).vacancies[0].steps.includes('3.5'));
   } finally {
     config.extras = [];
   }

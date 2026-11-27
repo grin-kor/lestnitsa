@@ -81,9 +81,7 @@ const Ladder = (() => {
       link: careerLink(row[14]), initiative: normalized(row[2]), method: normalized(row[3]),
       stage: normalized(row[17]), status: normalized(row[18]),
     })).filter((row) => row.company && row.position && row.stage !== 'дубль' && row.status !== 'дубль');
-    const applications = [];
     const linksByRole = new Map();
-    const counted = new Set();
     for (const row of records) {
       if (!row.link) continue;
       const key = roleKey(row);
@@ -96,14 +94,22 @@ const Ladder = (() => {
       const link = row.link || (links?.size === 1 ? Array.from(links)[0] : '');
       return link ? 'url:' + link : 'role:' + role;
     };
-    const outgoingRecords = records.filter((row) => row.date && row.initiative === 'исходящий' && outgoing.has(row.method))
+    const datedRecords = records.filter((row) => row.date)
       .sort((a, b) => order(a.date, b.date));
-    for (const row of outgoingRecords) {
-      const key = keyOf(row);
-      if (counted.has(key)) continue;
-      counted.add(key);
-      applications.push({ date: row.date });
+    function countableDates(matches) {
+      const dates = [];
+      const counted = new Set();
+      for (const row of datedRecords) {
+        if (!matches(row)) continue;
+        const key = keyOf(row);
+        if (counted.has(key)) continue;
+        counted.add(key);
+        dates.push({ date: row.date });
+      }
+      return dates;
     }
+    const applications = countableDates((row) => row.initiative === 'исходящий' && outgoing.has(row.method));
+    const incoming = countableDates((row) => row.initiative === 'входящий');
     const candidates = [];
     const listed = new Set();
     for (const row of records.sort((a, b) => Number(b.status === 'открыто') - Number(a.status === 'открыто') || order(b.date, a.date))) {
@@ -112,7 +118,7 @@ const Ladder = (() => {
       listed.add(key);
       candidates.push({ key, company: row.company, position: row.position });
     }
-    return { applications, candidates };
+    return { applications, incoming, candidates };
   }
 
   function allSteps(config) {
@@ -148,9 +154,10 @@ const Ladder = (() => {
 
   function tally(range, events, career) {
     const during = events.filter((event) => inPeriod(event.date, range));
-    const applications = career.state === 'error' ? null : career.applications.filter((row) => inPeriod(row.date, range)).length;
+    const sourceCount = (rows) => career.state === 'error' ? null : rows.filter((row) => inPeriod(row.date, range)).length;
+    const applications = sourceCount(career.applications);
     return {
-      ...range, applications,
+      ...range, applications, incoming: sourceCount(career.incoming),
       interviews: during.filter((event) => event.type === 'interview').length,
       activities: during.filter((event) => event.type !== 'interview' && event.type !== 'step').length,
       points: during.reduce((sum, event) => sum + event.points, applications ?? 0),

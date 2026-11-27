@@ -49,7 +49,7 @@
   h2 { font: 700 clamp(1.35rem, 2.2vw, 1.85rem)/1.1 var(--display); letter-spacing: -.035em; }
   h3 { font-size: 1rem; }
   .overview-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .62fr); align-items: end; gap: 1.2rem; }
-  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+  .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
   .metric { padding: .8rem .62rem .82rem; background: var(--forest-soft); min-width: 0; }
   .metric:first-child { border-radius: 5px 0 0 5px; }
   .metric:last-child { border-radius: 0 5px 5px 0; }
@@ -142,6 +142,7 @@
     .wrap { width: calc(100% - 42px); }
     .overview-content { grid-template-columns: minmax(0, 1fr) minmax(150px, .45fr); }
     .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metric--points { grid-column: span 2; }
     .metric:first-child, .metric:last-child { border-radius: 0; }
   }
   @media (max-width: 650px) {

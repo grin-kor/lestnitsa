@@ -30,7 +30,10 @@ const sourceData = () => config.source ? {
   applications: Array.from({ length: 19 }, (_, index) => ({
     date: index < 12 ? periods.current.start : periods.prior.start,
   })),
-} : { state: 'off', applications: [], candidates: [] };
+  incoming: [
+    { date: periods.current.start }, { date: periods.current.end }, { date: periods.prior.start },
+  ],
+} : { state: 'off', applications: [], incoming: [], candidates: [] };
 const snapshot = () => {
   const dashboard = core.assemble(store, config, today, sourceData());
   return { ...dashboard, settings: { ...dashboard.settings, source: config.source, tab: config.tab } };

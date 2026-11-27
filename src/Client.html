@@ -77,12 +77,15 @@
     byId('overview-content').hidden = false;
     byId('content').hidden = false;
     byId('week-date').textContent = 'Эта неделя · ' + periodText(data.week.current.start, data.week.current.end);
-    const metrics = [['applications', 'Отклики'], ['interviews', 'Интервью'], ['activities', 'Другие действия'], ['points', 'Баллы активности']];
+    const metrics = [
+      ['applications', 'Исходящие отклики'], ['incoming', 'Входящие контакты'],
+      ['interviews', 'Интервью'], ['activities', 'Другие действия'], ['points', 'Баллы активности'],
+    ];
     byId('metrics').innerHTML = metrics.map(([key, label]) => {
       const current = data.week.current[key];
       const past = data.week.prior[key];
       const partial = key === 'points' && data.career === 'error';
-      const disconnected = key === 'applications' && data.career === 'off';
+      const disconnected = (key === 'applications' || key === 'incoming') && data.career === 'off';
       return '<div class="metric metric--' + key + '"><span class="metric-label">' + label + '</span><strong>'
         + (current === null || disconnected ? '—' : integer.format(current)) + '</strong><span class="metric-prior">'
         + (disconnected ? 'Таблица не подключена' : 'Прошлая неделя · ' + (past === null ? '—' : integer.format(past)) + (partial ? ' · вручную' : '')) + '</span></div>';
@@ -95,7 +98,7 @@
       : 'Лестница вакансии';
     const status = byId('source-status');
     status.hidden = data.career !== 'error';
-    status.textContent = data.career === 'error' ? 'Счётчик откликов временно недоступен. В баллах видны записанные вручную действия.' : '';
+    status.textContent = data.career === 'error' ? 'Отклики и входящие контакты временно недоступны. В баллах видны записанные вручную действия.' : '';
     renderJournal();
     renderVacancies(selected);
     renderEnergy();
